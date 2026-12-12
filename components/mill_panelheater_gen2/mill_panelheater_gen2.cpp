@@ -132,6 +132,7 @@ void MillPanelHeaterGen2::dump_config() {
   ESP_LOGCONFIG(TAG, "MillPanelHeaterGen2:");
   LOG_CLIMATE("", "MillPanelHeaterGen2 Climate", this);
   LOG_SENSOR("  ", "Estimated Power", this->power_sensor_);
+  LOG_BINARY_SENSOR("  ", "Manual Mode", this->manual_mode_sensor_);
   ESP_LOGCONFIG(TAG, "  WiFi light: %s", YESNO(this->wifi_light_));
   if (this->status_request_interval_ > 0) {
     ESP_LOGCONFIG(TAG, "  Status request interval: %u ms", static_cast<unsigned>(this->status_request_interval_));
@@ -152,6 +153,16 @@ void MillPanelHeaterGen2::loop() {
   if (this->received_length_ <= COMMAND_TYPE_POS) {
     ESP_LOGD(TAG, "Ignoring short frame: payload has %u bytes; command type is unavailable",
              static_cast<unsigned>(this->received_length_));
+    return;
+  }
+
+  if (this->received_data_[COMMAND_TYPE_POS] == WIFI_MODE_CHANGED_COMMAND_TYPE &&
+      this->received_data_[WIFI_MODE_CHANGED_VALUE_POS] == 0x00) {
+    // The frame does not say which way. Right after a "connected" light sequence it is that sequence
+    // switching WiFi on; otherwise the WiFi button was pressed. Status frames carry the actual state.
+    const bool after_wifi_light = this->wifi_light_connected_played_ &&
+                                  millis() - this->wifi_light_connected_played_time_ < WIFI_LIGHT_MODE_CHANGE_MS;
+    this->set_manual_mode_(after_wifi_light ? false : !this->manual_mode_);
     return;
   }
 
@@ -204,8 +215,15 @@ void MillPanelHeaterGen2::loop() {
     return;
   }
 
-  this->reset_communication_timeout_();
   this->status_clear_warning();
+  // In manual mode the heater only reports changes and never answers, so silence is expected.
+  const bool manual_mode = extended && this->received_data_[EXTENDED_MANUAL_MODE_POS] != 0;
+  this->set_manual_mode_(manual_mode);
+  if (manual_mode) {
+    this->cancel_timeout("communication_timeout");
+  } else {
+    this->reset_communication_timeout_();
+  }
 
   const bool known_target_valid = std::isfinite(this->target_temperature) &&
                                   this->target_temperature >= MIN_TARGET_TEMPERATURE &&
@@ -312,6 +330,22 @@ void MillPanelHeaterGen2::publish_power_state_() {
 
   const float power = this->action == climate::CLIMATE_ACTION_HEATING ? this->rated_power_ : 0.0f;
   this->power_sensor_->publish_state(power);
+}
+
+void MillPanelHeaterGen2::set_manual_mode_(bool manual_mode) {
+  if (manual_mode && !this->manual_mode_) {
+    ESP_LOGI(TAG, "WiFi switched off at the heater: it follows its own dial and ignores commands");
+    // Its silence is expected now.
+    this->cancel_timeout("communication_timeout");
+  } else if (!manual_mode && this->manual_mode_) {
+    ESP_LOGI(TAG, "WiFi switched on again at the heater");
+    // Show the WiFi light state again; no light sequence went out while in manual mode.
+    this->wifi_light_shown_valid_ = false;
+  }
+  this->manual_mode_ = manual_mode;
+  if (this->manual_mode_sensor_ != nullptr) {
+    this->manual_mode_sensor_->publish_state(manual_mode);
+  }
 }
 
 void MillPanelHeaterGen2::reset_communication_timeout_() {
@@ -466,6 +500,9 @@ void MillPanelHeaterGen2::control(const climate::ClimateCall &call) {
   if (requested_mode.has_value()) {
     ESP_LOGD(TAG, "control() requested mode=%s", LOG_STR_ARG(climate::climate_mode_to_string(*requested_mode)));
   }
+  if (this->manual_mode_) {
+    ESP_LOGW(TAG, "Heater is in manual mode and ignores commands until WiFi is switched on at the heater");
+  }
   if (requested_target_temperature.has_value()) {
     ESP_LOGD(TAG, "control() requested target_temperature=%.1f", *requested_target_temperature);
   }
@@ -557,9 +594,16 @@ void MillPanelHeaterGen2::send_temperature_command_(uint8_t temperature) {
 void MillPanelHeaterGen2::send_status_request_() {
   // The heater answers every long command with a status frame. While it is on, repeat its target:
   // any other command makes a heater that is on run its element until it receives a target.
-  if (this->mode == climate::CLIMATE_MODE_HEAT && std::isfinite(this->target_temperature) &&
-      this->target_temperature >= MIN_TARGET_TEMPERATURE && this->target_temperature <= MAX_TARGET_TEMPERATURE) {
+  // In manual mode only the target goes out too: 0x52 is a WiFi light command, and those switch the
+  // heater's WiFi back on.
+  const bool target_known = std::isfinite(this->target_temperature) &&
+                            this->target_temperature >= MIN_TARGET_TEMPERATURE &&
+                            this->target_temperature <= MAX_TARGET_TEMPERATURE;
+  if ((this->mode == climate::CLIMATE_MODE_HEAT || this->manual_mode_) && target_known) {
     this->send_temperature_command_(static_cast<uint8_t>(roundf(this->target_temperature)));
+    return;
+  }
+  if (this->manual_mode_) {
     return;
   }
   // Otherwise the command for the heater's WiFi light, repeating the light state the component
@@ -582,6 +626,10 @@ bool MillPanelHeaterGen2::wifi_light_connected_() const {
 
 void MillPanelHeaterGen2::update_wifi_light_() {
   if (this->wifi_light_steps_ == nullptr) {
+    if (this->manual_mode_) {
+      // A light sequence would switch the heater's WiFi back on.
+      return;
+    }
     const bool connected = this->wifi_light_connected_();
     if (this->wifi_light_shown_valid_ && connected == this->wifi_light_shown_connected_) {
       return;
@@ -605,6 +653,10 @@ void MillPanelHeaterGen2::update_wifi_light_() {
   }
 
   if (this->wifi_light_step_index_ >= this->wifi_light_step_count_) {
+    if (this->wifi_light_steps_ == WIFI_LIGHT_CONNECTED) {
+      this->wifi_light_connected_played_ = true;
+      this->wifi_light_connected_played_time_ = millis();
+    }
     this->wifi_light_steps_ = nullptr;
     // What follows depends on whether the heater is on; let its next status frame decide, since the
     // component may not have heard from it yet.

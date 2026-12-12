@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/select/select.h"
@@ -44,6 +45,7 @@ class MillPanelHeaterGen2 : public climate::Climate, public Component, public ua
   void set_restore_mode(RestoreMode restore_mode) { this->restore_mode_ = restore_mode; }
   void set_restore_mode_select(RestoreModeSelect *restore_mode_select) { this->restore_mode_select_ = restore_mode_select; }
   void set_power_sensor(sensor::Sensor *power_sensor) { this->power_sensor_ = power_sensor; }
+  void set_manual_mode_sensor(binary_sensor::BinarySensor *sensor) { this->manual_mode_sensor_ = sensor; }
   void set_rated_power(float rated_power) { this->rated_power_ = rated_power; }
   void set_status_request_interval(uint32_t interval) { this->status_request_interval_ = interval; }
   void set_wifi_light(bool wifi_light) { this->wifi_light_ = wifi_light; }
@@ -74,6 +76,7 @@ class MillPanelHeaterGen2 : public climate::Climate, public Component, public ua
   void reset_receive_state_();
   void start_receive_frame_();
   void publish_power_state_();
+  void set_manual_mode_(bool manual_mode);
   void reset_communication_timeout_();
   void send_command_(std::array<uint8_t, COMMAND_PAYLOAD_SIZE> payload, size_t value_position, uint8_t value);
   static uint8_t checksum(const uint8_t *data, size_t length);
@@ -91,6 +94,12 @@ class MillPanelHeaterGen2 : public climate::Climate, public Component, public ua
   static constexpr uint8_t START_MARKER = 0x5A;
   static constexpr uint8_t END_MARKER = 0x5B;
   static constexpr uint8_t STATUS_COMMAND_TYPE = 0xC9;
+  // Oil heaters send 0xCB 0x00 when their WiFi mode changes: switched off with the WiFi button, or
+  // switched on again by the button or by the "connected" WiFi light sequence.
+  static constexpr uint8_t WIFI_MODE_CHANGED_COMMAND_TYPE = 0xCB;
+  static constexpr size_t WIFI_MODE_CHANGED_VALUE_POS = 5;
+  // A WiFi mode change this soon after a "connected" light sequence is that sequence switching WiFi on.
+  static constexpr uint32_t WIFI_LIGHT_MODE_CHANGE_MS = 5000;
   static constexpr uint8_t MIN_TARGET_TEMPERATURE = 5;
   static constexpr uint8_t MAX_TARGET_TEMPERATURE = 35;
   static constexpr uint8_t PROTOCOL_MODE_OFF = 0x00;
@@ -110,6 +119,8 @@ class MillPanelHeaterGen2 : public climate::Climate, public Component, public ua
   static constexpr size_t EXTENDED_MODE_POS = 11;
   static constexpr size_t EXTENDED_ACTION_POS = 12;
   static constexpr size_t EXTENDED_TARGET_TEMP_POS = 13;
+  // Byte 11 of an 18-byte status frame: set while WiFi is switched off at the heater (manual mode).
+  static constexpr size_t EXTENDED_MANUAL_MODE_POS = 10;
   // Target reported by an 18-byte status frame after the heater's controller has reset.
   static constexpr uint8_t LOST_TARGET_TEMPERATURE = 0;
   static constexpr uint32_t RECEIVE_TIMEOUT_MS = 100;
@@ -140,6 +151,10 @@ class MillPanelHeaterGen2 : public climate::Climate, public Component, public ua
   size_t skip_remaining_{0};
 
   sensor::Sensor *power_sensor_{nullptr};
+  binary_sensor::BinarySensor *manual_mode_sensor_{nullptr};
+  bool manual_mode_{false};
+  bool wifi_light_connected_played_{false};
+  uint32_t wifi_light_connected_played_time_{0};
   float rated_power_{0.0f};
   RestoreMode restore_mode_{NO_RESTORE};
   RestoreModeSelect *restore_mode_select_{nullptr};
