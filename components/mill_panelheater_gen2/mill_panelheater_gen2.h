@@ -107,6 +107,7 @@ class MillPanelHeaterGen2 : public climate::Climate, public Component, public ua
   static constexpr size_t EXTENDED_STATUS_FRAME_LENGTH = 18;
   static constexpr size_t EXTENDED_CURRENT_TEMP_LOW_POS = 6;
   static constexpr size_t EXTENDED_CURRENT_TEMP_HIGH_POS = 7;
+  static constexpr size_t EXTENDED_POWER_LEVEL_POS = 9;
   static constexpr size_t EXTENDED_MODE_POS = 11;
   static constexpr size_t EXTENDED_ACTION_POS = 12;
   static constexpr size_t EXTENDED_TARGET_TEMP_POS = 13;
@@ -141,6 +142,8 @@ class MillPanelHeaterGen2 : public climate::Climate, public Component, public ua
 
   sensor::Sensor *power_sensor_{nullptr};
   float rated_power_{0.0f};
+  // Share of rated power the heater runs at. Oil heaters report a power level; panel heaters don't.
+  uint8_t power_level_percent_{100};
   RestoreMode restore_mode_{NO_RESTORE};
   RestoreModeSelect *restore_mode_select_{nullptr};
   bool startup_command_pending_{false};

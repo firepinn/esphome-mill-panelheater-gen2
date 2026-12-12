@@ -215,6 +215,17 @@ void MillPanelHeaterGen2::loop() {
     this->target_temperature = raw_target_temperature;
   }
   this->current_temperature = extended ? raw_current_temperature / 10.0f : raw_current_temperature;
+  if (extended) {
+    // Power level 0 / 1 / 2 = 40 / 60 / 100 % of rated power.
+    static constexpr uint8_t POWER_LEVEL_PERCENT[] = {40, 60, 100};
+    const uint8_t raw_power_level = this->received_data_[EXTENDED_POWER_LEVEL_POS];
+    if (raw_power_level < std::size(POWER_LEVEL_PERCENT)) {
+      this->power_level_percent_ = POWER_LEVEL_PERCENT[raw_power_level];
+    } else {
+      ESP_LOGW(TAG, "Unknown power level %u; assuming full power", static_cast<unsigned>(raw_power_level));
+      this->power_level_percent_ = 100;
+    }
+  }
 
   if (raw_mode == PROTOCOL_MODE_OFF) {
     this->mode = climate::CLIMATE_MODE_OFF;
@@ -310,7 +321,8 @@ void MillPanelHeaterGen2::publish_power_state_() {
     return;
   }
 
-  const float power = this->action == climate::CLIMATE_ACTION_HEATING ? this->rated_power_ : 0.0f;
+  const float power =
+      this->action == climate::CLIMATE_ACTION_HEATING ? this->rated_power_ * this->power_level_percent_ / 100.0f : 0.0f;
   this->power_sensor_->publish_state(power);
 }
 

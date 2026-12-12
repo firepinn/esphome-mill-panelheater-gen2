@@ -102,7 +102,7 @@ climate:
       name: Mill Panel Heater Estimated Power
 ```
 
-The sensor publishes `rated_power` while the reported action is heating and `0 W` while idle or off. It is an estimate, not an electrical measurement. Do not use it for protection, billing, or safety functions.
+The sensor publishes `rated_power` while the reported action is heating and `0 W` while idle or off. Oil heaters also report their power level (40, 60 or 100 %), and the sensor scales `rated_power` by it; set `rated_power` to the heater's highest setting. It is an estimate, not an electrical measurement. Do not use it for protection, billing, or safety functions.
 
 ## Mill oil heaters
 
