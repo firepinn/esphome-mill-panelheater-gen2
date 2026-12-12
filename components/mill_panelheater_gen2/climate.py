@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import climate, select, sensor, uart
+from esphome.components import binary_sensor, climate, select, sensor, uart
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -13,12 +13,13 @@ from esphome.const import (
 CODEOWNERS = ["@owangen"]
 
 DEPENDENCIES = ["uart"]
-AUTO_LOAD = ["climate", "select", "sensor"]
+AUTO_LOAD = ["binary_sensor", "climate", "select", "sensor"]
 
 CONF_RATED_POWER = "rated_power"
 CONF_RESTORE_MODE_SELECT_ID = "restore_mode_select_id"
 CONF_STATUS_REQUEST_INTERVAL = "status_request_interval"
 CONF_WIFI_LIGHT = "wifi_light"
+CONF_MANUAL_MODE = "manual_mode"
 
 mill_panelheater_gen2_ns = cg.esphome_ns.namespace("mill_panelheater_gen2")
 MillPanelHeaterGen2 = mill_panelheater_gen2_ns.class_(
@@ -51,6 +52,11 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_STATUS_REQUEST_INTERVAL): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(min=cv.TimePeriod(seconds=1)),
+            ),
+            # On while WiFi is switched off at the heater: it then follows its own dial and ignores
+            # commands.
+            cv.Optional(CONF_MANUAL_MODE): binary_sensor.binary_sensor_schema(
+                icon="mdi:hand-back-right",
             ),
             cv.Optional(CONF_POWER): sensor.sensor_schema(
                 unit_of_measurement=UNIT_WATT,
@@ -102,6 +108,10 @@ async def to_code(config):
 
     if CONF_STATUS_REQUEST_INTERVAL in config:
         cg.add(var.set_status_request_interval(config[CONF_STATUS_REQUEST_INTERVAL]))
+
+    if CONF_MANUAL_MODE in config:
+        manual_mode_sensor = await binary_sensor.new_binary_sensor(config[CONF_MANUAL_MODE])
+        cg.add(var.set_manual_mode_sensor(manual_mode_sensor))
 
     if CONF_POWER in config:
         power_sensor = await sensor.new_sensor(config[CONF_POWER])

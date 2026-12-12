@@ -119,6 +119,13 @@ climate:
 
 The first request goes out 5 seconds after boot, because the heater's controller resets when it receives frames while it is starting up. The heater answers every command with a status frame. While it is on, the request repeats its target: any other command makes a heater that is on run its element until it receives a target. Otherwise the request is the command for the heater's WiFi light (`0x52`); if the reply shows the heater on, its target follows. Panel heaters don't need this option.
 
+Pressing the WiFi button once on the heater switches WiFi off: the heater then follows its own dial, ignores commands and only reports changes until the button is pressed again. It announces the change with a `0xCB 0x00` frame and sets byte 11 of its status frame while it lasts. The optional `manual_mode` binary sensor shows it. While it lasts, the component does not treat the heater's silence as a communication timeout and sends no WiFi light commands, because the "connected" light sequence switches the heater's WiFi back on. That sequence also plays after the ESP restarts, so a restart ends manual mode:
+
+```yaml
+    manual_mode:
+      name: Mill Oil Heater Manual Mode
+```
+
 With the WiFi module replaced, the heater's WiFi light stays red. Set `wifi_light: true` to have the component drive it: connected while the network and Home Assistant (or another API client) are connected, not connected otherwise. It uses the light sequences of the original module.
 
 ## Supported features

@@ -802,4 +802,61 @@ TEST(MillPanelHeaterGen2Test, SendsNothingAfterWifiLightSequenceWhenOff) {
   EXPECT_TRUE(uart.tx.empty());
 }
 
+TEST(MillPanelHeaterGen2Test, ReportsManualMode) {
+  MockUARTComponent uart;
+  TestableMillPanelHeaterGen2 heater;
+  binary_sensor::BinarySensor manual_mode;
+  heater.set_uart_parent(&uart);
+  heater.set_manual_mode_sensor(&manual_mode);
+
+  // WiFi switched off at the heater, captured from an AB-H1500 WiFi.
+  feed(heater, uart, {0x5A, 0x00, 0x10, 0x04, 0x00, 0xCB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xDF, 0x5B});
+  EXPECT_TRUE(manual_mode.state);
+
+  // Status frames sent in manual mode carry the manual mode flag in byte 11.
+  feed(heater, uart,
+       {0x5A, 0x00, 0x12, 0x00, 0x00, 0xC9, 0x00, 0xA0, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x12, 0x00, 0x90, 0x5B});
+  EXPECT_EQ(heater.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_TRUE(manual_mode.state);
+
+  // Switched back on: the flag is cleared.
+  feed(heater, uart,
+       {0x5A, 0x00, 0x12, 0x00, 0x00, 0xC9, 0x00, 0xAA, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x12, 0x00, 0x99, 0x5B});
+  EXPECT_FALSE(manual_mode.state);
+}
+
+TEST(MillPanelHeaterGen2Test, WifiModeChangeAfterNotConnectedLightIsManualMode) {
+  MockUARTComponent uart;
+  TestableMillPanelHeaterGen2 heater;
+  binary_sensor::BinarySensor manual_mode;
+  heater.set_uart_parent(&uart);
+  heater.set_manual_mode_sensor(&manual_mode);
+  heater.set_wifi_light(true);
+  // Without a network the test plays the "not connected" sequence; that one does not switch WiFi on.
+  play_wifi_light_sequence(heater, uart);
+
+  feed(heater, uart, {0x5A, 0x00, 0x10, 0x08, 0x00, 0xCB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE3, 0x5B});
+  EXPECT_TRUE(manual_mode.state);
+}
+
+TEST(MillPanelHeaterGen2Test, SendsNoWifiLightCommandsInManualMode) {
+  MockUARTComponent uart;
+  TestableMillPanelHeaterGen2 heater;
+  heater.set_uart_parent(&uart);
+  heater.set_wifi_light(true);
+  feed(heater, uart, {0x5A, 0x00, 0x10, 0x04, 0x00, 0xCB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xDF, 0x5B});
+
+  heater.update_wifi_light();
+  heater.send_status_request();
+  EXPECT_TRUE(uart.tx.empty());
+
+  // With a known target, the request repeats it, even while the heater is off.
+  heater.target_temperature = 18.0f;
+  heater.send_status_request();
+  const std::vector<uint8_t> expected{
+      0x5A, 0x00, 0x10, 0x22, 0x00, 0x46, 0x01, 0x00, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8B, 0x5B,
+  };
+  EXPECT_EQ(uart.tx, expected);
+}
+
 }  // namespace esphome::mill_panelheater_gen2::testing
